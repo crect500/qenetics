@@ -1812,12 +1812,16 @@ def _means(rows: list[dict[str, Any]]) -> tuple[float, float]:
 def comparison_groups(
     rows: list[dict[str, Any]],
 ) -> dict[tuple[str, str, str], dict[str, list[dict[str, Any]]]]:
-    """The usable runs of each experiment, cell type and fold, by preset."""
+    """The usable runs of each experiment, cell type and fold, by preset;
+    the pairwise ceiling's only in its own experiment."""
     groups: dict[tuple[str, str, str], dict[str, list[dict[str, Any]]]] = (
         defaultdict(lambda: defaultdict(list))
     )
     for row in rows:
-        if _usable(row):
+        if _usable(row) and (
+            row["preset"] != PAIRWISE_CEILING
+            or row["experiment"] == PAIRWISE_CEILING_EXPERIMENT
+        ):
             key = (row["experiment"], row["dataset"], row["fold"])
             groups[key][row["preset"]].append(row)
     return groups
@@ -2722,10 +2726,16 @@ def experiment_presets(
             exclusions if experiment.deduplicated else [],
             keep_duplicates=keep_duplicates or not experiment.deduplicated,
         )
+        # The pairwise ceiling runs in its own experiment only: it has no
+        # tuned rate of its own for the others.
         chosen[name] = [
             presets[preset]
             for preset in names
             if any(fnmatchcase(preset, pattern) for pattern in patterns)
+            and (
+                preset != PAIRWISE_CEILING
+                or name == PAIRWISE_CEILING_EXPERIMENT
+            )
         ]
         skipped.update(
             (preset, reason)

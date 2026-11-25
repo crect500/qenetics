@@ -120,6 +120,21 @@ def test_filter_bank_channels(script: ModuleType) -> None:
         _measure(script, model, script.CHANNEL_WINDOW)
 
 
+def test_write_results(script: ModuleType, tmp_path: Path) -> None:
+    row = dict.fromkeys(script.COLUMNS, "x")
+    row.update(
+        epistasis_3_maximum=3.2e-13, epistasis_2_median=0.000399, sequences=6
+    )
+    script._write_results(tmp_path / "out.tsv", [row])
+    lines = (tmp_path / "out.tsv").read_text().splitlines()
+    assert lines[0].split("\t") == list(script.COLUMNS)
+    values = dict(zip(script.COLUMNS, lines[1].split("\t"), strict=True))
+    # Values far below 6 decimals keep their size.
+    assert values["epistasis_3_maximum"] == "3.2e-13"
+    assert values["epistasis_2_median"] == "0.000399"
+    assert values["sequences"] == "6"
+
+
 def test_model_function_errors(script: ModuleType) -> None:
     model = _model("factorization_machine", rank=2)
     # The logits are the model's own, not an inverted sigmoid, and the

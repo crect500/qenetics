@@ -41,6 +41,17 @@ pairs+=(--pair deepcpg_tail/Q_L320 ceiling/U64 --pair deepcpg_tail/Q_L320 ceilin
 pairs+=(--pair classical_tail/FC64 ceiling/U64 --pair classical_tail/FR64 ceiling/O64)
 pairs+=(--pair ceiling/U64 ceiling/O64 --pair ceiling/U256 ceiling/O256)
 pairs+=(--pair deepcpg_tail/Q_L128 ceiling/U64)
+# The order-2 frontier (the rank-1024 factorization machine, or rank 8 on
+# 2i) against the CNN, the order-2 quantum models and the one-hot logistic
+# regression; and the complete pairwise model against the frontier.
+for frontier in classical_whole/FacM_r1024 classical_whole/FacM_r8; do
+    for reference in classical_tail/CNN whole_model/G1_lin_ry \
+        whole_model/WP_L16 whole_model/WP_L16_ry whole_model/WP_L4 \
+        whole_model/WP_w4_L12_ry classical_whole/OH_lin series_1/L1; do
+        pairs+=(--pair "$frontier" "$reference")
+    done
+done
+pairs+=(--pair classical_whole/PW_full classical_whole/FacM_r1024)
 
 compare() {
     crun.python3 -p "$environment" python "$repository/scripts/cluster/plan_runs.py" \

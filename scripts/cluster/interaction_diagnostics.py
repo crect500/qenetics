@@ -561,6 +561,21 @@ def _test_sequences(record: Path, quantity: int) -> Tensor:
     return dataset[list(range(min(quantity, len(dataset))))][0].double()
 
 
+def _write_results(filepath: Path, results: list[dict[str, Any]]) -> None:
+    """Write the rows, floats with 6 significant digits: the epistasis of an
+    order-2 model is zero up to rounding, far below 6 decimals."""
+    with filepath.open("w", newline="") as fd:
+        fd.write("\t".join(COLUMNS) + "\n")
+        for row in results:
+            fd.write(
+                "\t".join(
+                    f"{value:.6g}" if isinstance(value, float) else str(value)
+                    for value in (row[column] for column in COLUMNS)
+                )
+                + "\n"
+            )
+
+
 def _parse_script_args(arguments: list[str] | None) -> Namespace:
     parser = ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -741,7 +756,7 @@ def main(arguments: list[str] | None = None) -> None:
                 f"{difference:.2g}; {seconds:.0f} s",
                 flush=True,
             )
-            plan_runs._write_tsv(args.output, COLUMNS, results)
+            _write_results(args.output, results)
     print(f"Wrote {len(results)} rows to {args.output}")
 
 
