@@ -59,6 +59,7 @@ GIVENS_FRONT: str = "givens"
 DENSE_FRONT: str = "dense"
 MULTI_SCALE_FRONT: str = "multi_scale"
 TWO_LAYER_FRONT: str = "two_layer"
+KRONECKER_FRONT: str = "kronecker"
 FRONTS: tuple[str, ...] = (
     CONVOLUTION_FRONT,
     IDENTITY_FRONT,
@@ -67,6 +68,7 @@ FRONTS: tuple[str, ...] = (
     DENSE_FRONT,
     MULTI_SCALE_FRONT,
     TWO_LAYER_FRONT,
+    KRONECKER_FRONT,
 )
 CLASSICAL_TAILS: tuple[str, ...] = (DEEPCPG_TAIL, POOLING_TAIL)
 UNITARY_MATRIX: str = "unitary"
@@ -351,6 +353,73 @@ class DenseFilterBank(_MatrixFront):
         return identity + self.generator
 
 
+class KroneckerFront(nn.Module):
+    """
+    An embedding of one-hot tokens by a Kronecker-structured table: for a
+    vocabulary of 2^n tokens,
+
+        E = sum over r of A_r1 (x) ... (x) A_rn
+
+    with trained 2 x 2 factors, so that token t gets column t of E, times
+    the vocabulary size, as the identity front scales its channels. With
+    `squared`, the entries of E are squared, as a circuit's probabilities
+    are. The factors start near the identity table.
+    """
+
+    def __init__(
+        self,
+        channel_quantity: int,
+        rank: int,
+        *,
+        squared: bool = False,
+        initialization_scale: float = 0.05,
+    ) -> None:
+        """
+        Raises
+        ------
+        ValueError if the channels are not a power of two of at least 2, or
+        the rank is less than 1.
+        """
+        super().__init__()
+        require_positive("rank", rank)
+        factor_quantity: int = channel_quantity.bit_length() - 1
+        if channel_quantity < 2 or 2**factor_quantity != channel_quantity:
+            raise ValueError(
+                "A Kronecker front needs a power of two of channels, not "
+                f"{channel_quantity}"
+            )
+        self.channel_quantity = channel_quantity
+        self.squared = squared
+        self.factors = nn.Parameter(
+            torch.eye(2).expand(rank, factor_quantity, 2, 2)
+            * rank ** (-1.0 / factor_quantity)
+            + initialization_scale * torch.randn(rank, factor_quantity, 2, 2)
+        )
+        self.output_channel_quantity: int = channel_quantity
+
+    def position_quantity(self, sequence_length: int) -> int:
+        return sequence_length
+
+    def table(self) -> Tensor:
+        """The (channels, channels) embedding table E, squared if set."""
+        table: Tensor = self.factors[:, 0]
+        for factor in self.factors.unbind(1)[1:]:
+            size: int = table.shape[1] * 2
+            table = torch.einsum("rab,rcd->racbd", table, factor).reshape(
+                -1, size, size
+            )
+        table = table.sum(0)
+        return table * table if self.squared else table
+
+    def forward(self, channels: Tensor) -> Tensor:
+        return (
+            functional.conv1d(
+                channels, self.table().to(channels.dtype).unsqueeze(-1)
+            )
+            * self.channel_quantity
+        )
+
+
 class MultiScaleFront(nn.Module):
     """
     For each (w, C) of `scales`, C channels from filters of w positions:
@@ -494,6 +563,8 @@ class ClassicalNetwork(SequenceModel):
         hidden_layer_sizes: Sequence[int] | None = None,
         dropout: float | None = None,
         first_pool: str | None = None,
+        channel_mix: bool = False,
+        squared: bool = False,
         **encoding_options: Any,
     ) -> None:
         """
@@ -505,7 +576,8 @@ class ClassicalNetwork(SequenceModel):
         window_length: The window of the convolution, identity, low-rank,
             Givens and dense fronts.
         filter_quantity: The convolution front's filters.
-        rank: The low-rank front's rank.
+        rank: The low-rank front's rank, or the terms of the Kronecker
+            front's table.
         angle_quantity: The Givens front's trained angles.
         matrix: The dense front's matrix, one of `MATRICES`.
         scales, mode: The multi-scale front's (window, filters) and mode.
@@ -520,6 +592,9 @@ class ClassicalNetwork(SequenceModel):
         dropout: The tail's dropout. Defaults to 0.2, or 0 for the pooling
             tail.
         first_pool: The DeepCpG tail's first pool, see `heads.DeepCpGTail`.
+        channel_mix: Mix the channels with a trained 1 x 1 convolution before
+            the pooling tail's pooling, as `heads.PoolingHead`.
+        squared: Square the entries of the Kronecker front's table.
         encoding_options: The input encoding, see `SequenceModel`.
 
         Raises
@@ -555,6 +630,13 @@ class ClassicalNetwork(SequenceModel):
             )
         elif front == MULTI_SCALE_FRONT:
             self.front_end = MultiScaleFront(channels, scales, mode)
+        elif front == KRONECKER_FRONT:
+            self.front_end = KroneckerFront(
+                channels,
+                rank,
+                squared=squared,
+                initialization_scale=initialization_scale,
+            )
         else:
             self.front_end = TwoLayerConvolutionFront(
                 channels, filter_quantities
@@ -568,6 +650,8 @@ class ClassicalNetwork(SequenceModel):
             if activation == AFFINE_RELU_ACTIVATION
             else nn.Identity()
         )
+        if channel_mix and tail != POOLING_TAIL:
+            raise ValueError("Only the pooling tail has a channel mix")
         if tail == DEEPCPG_TAIL:
             self.tail: nn.Module = heads.DeepCpGTail(
                 channel_quantity,
@@ -587,6 +671,7 @@ class ClassicalNetwork(SequenceModel):
             self.tail = heads.PoolingHead(
                 channel_quantity,
                 output_quantity,
+                channel_mix=channel_mix,
                 hidden_layer_sizes=hidden_layer_sizes or (),
                 dropout=dropout or 0.0,
             )
@@ -773,6 +858,7 @@ class PairwiseModel(SequenceModel):
         output_quantity: int,
         *,
         per_output_tables: bool = False,
+        maximum_distance: int | None = None,
         **encoding_options: Any,
     ) -> None:
         """
@@ -782,6 +868,8 @@ class PairwiseModel(SequenceModel):
         output_quantity: The number of outputs (cells).
         per_output_tables: Give each output its own pairwise table, rather
             than one shared table scaled per output.
+        maximum_distance: Keep only the pairs of positions at most this far
+            apart, a banded table; every pair by default.
         encoding_options: The input encoding, see `SequenceModel`.
 
         Raises
@@ -804,7 +892,11 @@ class PairwiseModel(SequenceModel):
         rows, columns = torch.triu_indices(
             self.feature_quantity, self.feature_quantity, 1
         )
-        different_positions = rows // code_quantity != columns // code_quantity
+        distances = columns // code_quantity - rows // code_quantity
+        different_positions = distances > 0
+        if maximum_distance is not None:
+            require_positive("maximum distance", maximum_distance)
+            different_positions &= distances <= maximum_distance
         self.register_buffer(
             "pair_indices",
             rows[different_positions] * self.feature_quantity

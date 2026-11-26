@@ -1972,6 +1972,18 @@
       "training_settings": "deepcpg_tail",
       "input": "bases"
     },
+    "classical_tail/C_w16_64": {
+      "description": "conv 64 x 16 + ReLU, DeepCpG tail: the window and channels of the 16 bp banks and of U64 (gap plan E23)",
+      "model": "classical_network",
+      "options": {
+        "front": "convolution",
+        "window_length": 16,
+        "filter_quantity": 64,
+        "activation": "none"
+      },
+      "training_settings": "deepcpg_tail",
+      "input": "bases"
+    },
     "classical_tail/Cq_w32_11": {
       "description": "Series II's Cq_w32_11: quadrature-pair energies of 11 x 32, affine + ReLU, DeepCpG tail",
       "model": "classical_network",
@@ -2278,6 +2290,50 @@
         "filter_quantity": 120,
         "activation": "none",
         "tail": "pooling"
+      },
+      "training_settings": "pooling_head",
+      "input": "bases"
+    },
+    "classical_pooling/C_211_mix": {
+      "description": "conv 211 x 16 + ReLU, a trained 1 x 1 channel mix, pooling head: MS4_L4_mix's layers with a classical bank of its size with the mix (gap plan E18)",
+      "model": "classical_network",
+      "options": {
+        "front": "convolution",
+        "window_length": 16,
+        "filter_quantity": 211,
+        "activation": "none",
+        "tail": "pooling",
+        "channel_mix": true
+      },
+      "training_settings": "pooling_head",
+      "input": "bases"
+    },
+    "classical_pooling/MSC_210_mix": {
+      "description": "conv + ReLU of 14 x 4, 28 x 8, 56 x 16, 112 x 32, a trained 1 x 1 channel mix, pooling head: MS4_L4_mix's scales and layers, classical (gap plan E18)",
+      "model": "classical_network",
+      "options": {
+        "front": "multi_scale",
+        "scales": [
+          [
+            4,
+            14
+          ],
+          [
+            8,
+            28
+          ],
+          [
+            16,
+            56
+          ],
+          [
+            32,
+            112
+          ]
+        ],
+        "activation": "none",
+        "tail": "pooling",
+        "channel_mix": true
       },
       "training_settings": "pooling_head",
       "input": "bases"
@@ -2623,6 +2679,42 @@
       "training_settings": "factorization_machine",
       "input": "bases"
     },
+    "classical_whole/PW_band_8": {
+      "description": "PW_full restricted to pairs of positions at most 8 bp apart (gap plan E26)",
+      "model": "pairwise_model",
+      "options": {
+        "maximum_distance": 8
+      },
+      "training_settings": "factorization_machine",
+      "input": "bases"
+    },
+    "classical_whole/PW_band_16": {
+      "description": "PW_full restricted to pairs of positions at most 16 bp apart (gap plan E26)",
+      "model": "pairwise_model",
+      "options": {
+        "maximum_distance": 16
+      },
+      "training_settings": "factorization_machine",
+      "input": "bases"
+    },
+    "classical_whole/PW_band_64": {
+      "description": "PW_full restricted to pairs of positions at most 64 bp apart (gap plan E26)",
+      "model": "pairwise_model",
+      "options": {
+        "maximum_distance": 64
+      },
+      "training_settings": "factorization_machine",
+      "input": "bases"
+    },
+    "classical_whole/PW_band_256": {
+      "description": "PW_full restricted to pairs of positions at most 256 bp apart (gap plan E26)",
+      "model": "pairwise_model",
+      "options": {
+        "maximum_distance": 256
+      },
+      "training_settings": "factorization_machine",
+      "input": "bases"
+    },
     "classical_whole/OH_lin": {
       "description": "Series II's OH_lin: the flattened one-hot sequence into logistic regression",
       "model": "one_hot_classifier",
@@ -2715,6 +2807,27 @@
       "training_settings": "deepcpg_tail",
       "input": "cpg_kmer3"
     },
+    "classical_tokens/K3_KE_3": {
+      "description": "cpg_kmer3 tokens: Kronecker-structured embedding table of 3 terms of 2 x 2 factors, affine + ReLU, DeepCpG tail (gap plan E24)",
+      "model": "classical_network",
+      "options": {
+        "front": "kronecker",
+        "rank": 3
+      },
+      "training_settings": "deepcpg_tail",
+      "input": "cpg_kmer3"
+    },
+    "classical_tokens/K3_KE_3_sq": {
+      "description": "cpg_kmer3 tokens: Kronecker-structured embedding table of 3 terms of 2 x 2 factors, entries squared, affine + ReLU, DeepCpG tail (gap plan E24)",
+      "model": "classical_network",
+      "options": {
+        "front": "kronecker",
+        "rank": 3,
+        "squared": true
+      },
+      "training_settings": "deepcpg_tail",
+      "input": "cpg_kmer3"
+    },
     "classical_tokens/K3_ID": {
       "description": "Series II's K3_ID: identity: the raw 1-position window as channels, affine + ReLU, DeepCpG tail",
       "model": "classical_network",
@@ -2781,6 +2894,27 @@
         "window_length": 1,
         "angle_quantity": 96,
         "activation": "affine_relu"
+      },
+      "training_settings": "deepcpg_tail",
+      "input": "cpg_kmer4"
+    },
+    "classical_tokens/K4_KE_3": {
+      "description": "cpg_kmer4 tokens: Kronecker-structured embedding table of 3 terms of 2 x 2 factors, affine + ReLU, DeepCpG tail (gap plan E24)",
+      "model": "classical_network",
+      "options": {
+        "front": "kronecker",
+        "rank": 3
+      },
+      "training_settings": "deepcpg_tail",
+      "input": "cpg_kmer4"
+    },
+    "classical_tokens/K4_KE_3_sq": {
+      "description": "cpg_kmer4 tokens: Kronecker-structured embedding table of 3 terms of 2 x 2 factors, entries squared, affine + ReLU, DeepCpG tail (gap plan E24)",
+      "model": "classical_network",
+      "options": {
+        "front": "kronecker",
+        "rank": 3,
+        "squared": true
       },
       "training_settings": "deepcpg_tail",
       "input": "cpg_kmer4"

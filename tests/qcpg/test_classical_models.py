@@ -257,6 +257,69 @@ def test_pairwise_model() -> None:
         )
 
 
+def test_kronecker_front() -> None:
+    torch.manual_seed(0)
+    front = classical_models.KroneckerFront(8, 3, initialization_scale=0.3)
+    # 3 terms of 3 factors of 2 x 2.
+    assert front.factors.shape == (3, 3, 2, 2)
+    expected = sum(
+        torch.kron(torch.kron(term[0], term[1]), term[2])
+        for term in front.factors.detach()
+    )
+    assert torch.allclose(front.table(), expected, atol=1e-6)
+    tokens = torch.nn.functional.one_hot(torch.tensor([[1, 5, 2]]), 8).float()
+    embedded = front(tokens.transpose(1, 2))
+    # Token t gets column t of the table, times the vocabulary size.
+    assert embedded.shape == (1, 8, 3)
+    assert torch.allclose(embedded[0, :, 1], 8 * expected[:, 5], atol=1e-5)
+    squared = classical_models.KroneckerFront(8, 3, squared=True)
+    assert (squared.table() >= 0).all()
+    # Near the identity table at the start.
+    start = classical_models.KroneckerFront(64, 3, initialization_scale=0.0)
+    assert torch.allclose(start.table(), torch.eye(64), atol=1e-5)
+    with pytest.raises(ValueError, match="power of two"):
+        classical_models.KroneckerFront(6, 3)
+
+    model = classical_models.ClassicalNetwork(
+        30,
+        2,
+        front="kronecker",
+        rank=3,
+        encoding="token",
+        token_lookup=tokenization.token_lookup(
+            tokenization.CPG_KMER, tokenization.kmer_vocabulary_size(3)
+        ),
+    )
+    front_end, _ = model_factory.model_sizes(model)
+    # 3 x 6 x 4 factors and 64 x 2 affine weights.
+    assert front_end == 200
+
+
+def test_channel_mix_and_banded_pairs() -> None:
+    model = classical_models.ClassicalNetwork(
+        40,
+        3,
+        front="convolution",
+        filter_quantity=5,
+        activation="none",
+        tail="pooling",
+        channel_mix=True,
+    )
+    # The mix counts with the head: 5 x (64 + 1) in the first layer.
+    front_end, total = model_factory.model_sizes(model)
+    assert (front_end, total) == (325, 325 + 5 * 5 + 5 + 2 * 5 * 3 + 3)
+    assert model(_one_hot(4, 40)).shape == (4, 3)
+    with pytest.raises(ValueError, match="pooling tail has a channel mix"):
+        classical_models.ClassicalNetwork(40, 3, channel_mix=True)
+
+    # 5 positions, pairs at most 2 apart: 4 + 3 position pairs of 9 weights.
+    banded = classical_models.PairwiseModel(5, 2, maximum_distance=2)
+    assert banded.pair_weights.shape == (1, 63)
+    full = classical_models.PairwiseModel(5, 2)
+    assert full.pair_weights.shape == (1, 90)
+    assert banded(_one_hot(4, 5)).shape == (4, 2)
+
+
 def test_classical_network_errors() -> None:
     with pytest.raises(ValueError, match="Unknown front"):
         classical_models.ClassicalNetwork(101, 2, front="attention")
