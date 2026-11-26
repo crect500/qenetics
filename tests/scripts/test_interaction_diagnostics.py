@@ -7,6 +7,7 @@ import pytest
 import torch
 
 from qenetics.qcpg import model_factory
+from qenetics.tools import interactions
 
 SCRIPT: Path = Path("scripts/cluster/interaction_diagnostics.py")
 LENGTH: int = 65
@@ -189,3 +190,49 @@ def test_contracted_global_circuit(script: ModuleType) -> None:
     values = function(sequences)
     assert torch.allclose(values[:, 0], simulated[:, 0], atol=1e-8)
     assert not script.is_contractible(_model("pairwise_model"))
+
+
+def test_contracted_block_local_circuit(script: ModuleType) -> None:
+    # As Series I's L1: one circuit on every aligned block, read from two
+    # offsets, into a linear head. 4 positions per block here.
+    length = 13
+    torch.manual_seed(5)
+    model = model_factory.build_model(
+        "global_circuit",
+        length,
+        2,
+        options={
+            "ansatz": "strong",
+            "quantum_layer_quantity": 2,
+            "block_qubit_quantity": 4,
+            "shifts": [0, 2],
+        },
+    )
+    with torch.no_grad():
+        model.circuit_weights.normal_(0.0, 1.0)
+    model = model.double().eval()
+    assert script.is_contractible(model)
+    matrix = script.circuit_matrix(model)
+    generator = torch.Generator().manual_seed(6)
+    bases = torch.randint(0, 4, (6, length), generator=generator)
+    sequences = torch.nn.functional.one_hot(bases, 4).double()
+    channels, _ = model.encoder(sequences)
+    with torch.no_grad():
+        simulated = script.model_logits(model, channels)
+        contracted = script.model_outputs(
+            model, channels, logits=True, matrix=matrix
+        )
+    assert torch.allclose(contracted, simulated, atol=1e-8)
+    # Its logit has interaction order 2: no three-way epistasis.
+    positions = torch.tensor([[[1, 2, 3], [0, 5, 9], [4, 6, 7]]]).expand(
+        6, 3, 3
+    )
+    own = sequences.argmax(-1)[torch.arange(6)[:, None, None], positions]
+    epistasis = interactions.triple_epistasis(
+        script.model_function(model, script.LOGIT),
+        sequences,
+        positions,
+        (own + 1) % 4,
+    )
+    assert epistasis.three_way.abs().max() < 1e-10
+    assert epistasis.pairwise.abs().max() > 1e-6

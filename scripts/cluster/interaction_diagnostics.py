@@ -13,7 +13,8 @@ positions (mean dimension):
 - probability: its prediction, for the pure models, which output a measured
   probability;
 - channel_window: one channel of its first layer at one window, before the
-  affine map and ReLU, with triples inside that window;
+  affine map and ReLU, with triples inside that window; a channel is an
+  outcome's probability times the number of outcomes (64 for 6 qubits);
 - channel_sum: that channel summed over the windows.
 
 The central CpG is never substituted. Models run in double precision where
@@ -57,7 +58,9 @@ BEST_WINDOW_AVERAGE: str = "whole_model/WP_*"
 # The models and outputs the gap plan (E17) examines, with the order-2 model
 # of --order-2 first.
 DEFAULT_MODELS: tuple[tuple[str, str], ...] = (
+    ("classical_whole/FacM_r1024", LOGIT),
     ("whole_model/G1_lin_ry", LOGIT),
+    ("series_1/L1", LOGIT),
     (BEST_WINDOW_AVERAGE, PROBABILITY),
     ("deepcpg_tail/Q_L320", CHANNEL_WINDOW),
     ("deepcpg_tail/Q_L320", CHANNEL_SUM),
@@ -731,7 +734,8 @@ def main(arguments: list[str] | None = None) -> None:
                         if output == LOGIT
                         else "probability"
                         if output == PROBABILITY
-                        else "first-layer channel",
+                        else "first-layer channel: probability x outcomes "
+                        "(2^qubits), before the affine map and ReLU",
                         "precision": precision,
                         "contracted": contracted
                         and output in (LOGIT, PROBABILITY),
