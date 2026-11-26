@@ -52,6 +52,13 @@ for frontier in classical_whole/FacM_r1024 classical_whole/FacM_r8; do
     done
 done
 pairs+=(--pair classical_whole/PW_full classical_whole/FacM_r1024)
+# The two pooling-head banks that lead by total size on HCC, against the
+# classical candidate of their size, the best classical model on test and
+# the largest convolution.
+pairs+=(--pair pooling_head/MS4_L4_gmean classical_pooling/C_64)
+pairs+=(--pair pooling_head/MS4_L4_ry_gmean classical_pooling/C_64)
+pairs+=(--pair pooling_head/MS4_L4_gmean classical_pooling/MSC_quad)
+pairs+=(--pair pooling_head/MS4_L4_gmean classical_pooling/C_120)
 
 compare() {
     crun.python3 -p "$environment" python "$repository/scripts/cluster/plan_runs.py" \
