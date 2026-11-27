@@ -149,6 +149,11 @@ ORDER_2_MODELS: tuple[str, ...] = (
     "classical_whole/FacM_r128",
     "classical_whole/FacM_r1024",
     "classical_whole/PW_full",
+    # The banded pairwise ladder (E26): pairs at most 8 to 256 bp apart.
+    "classical_whole/PW_band_8",
+    "classical_whole/PW_band_16",
+    "classical_whole/PW_band_64",
+    "classical_whole/PW_band_256",
 )
 # The plan tunes every new model family with learning rates on the full
 # training sets of these datasets, then trains it with the rate of the best
@@ -445,10 +450,44 @@ EXPERIMENTS: dict[str, Experiment] = {
         all_sites=True,
     ),
     "E13": Experiment(
-        "the best quantum model on 2i and serum, every other autosome",
-        ("deepcpg_tail/Q_L320",),
-        (0, 1),
+        "the best quantum model and DeepCpG's CNN (E21) on 2i and serum, "
+        "every other autosome",
+        ("deepcpg_tail/Q_L320", "classical_tail/CNN"),
+        (0, 1, 2),
         widened_training_sets,
+        all_sites=True,
+    ),
+    "E20": Experiment(
+        "token embeddings and classical references on 200k sites of split "
+        "A, as E4 and Q1",
+        (
+            "tokens/K4_QE_L4",
+            "classical_tokens/K4_GE_96",
+            "tokens/K3_QE_L4",
+            "classical_tokens/K3_GE_72",
+            "classical_tail/CNN",
+            "classical_tail/C_w4_170",
+        ),
+        (0, 1, 2),
+        split_a,
+        all_sites=False,
+    ),
+    "E27": Experiment(
+        "the pooling-head banks that lead by total size on HCC, their "
+        "comparator and the classical bank of their size, on HCC's "
+        "chromosome folds",
+        (
+            "pooling_head/MS4_L4_gmean",
+            "pooling_head/MS4_L4_ry_gmean",
+            "classical_pooling/C_12",
+            "classical_pooling/C_64",
+        ),
+        (0, 1, 2),
+        lambda dataset, autosomes: (
+            chromosome_folds(dataset, autosomes)
+            if dataset.lower() == "hcc"
+            else []
+        ),
         all_sites=True,
     ),
     "Q1": Experiment(
@@ -744,6 +783,16 @@ def _parse_script_args(arguments: list[str] | None = None) -> Namespace:
         "scored comparison without a significant difference in these tables "
         "of compare, such as comparisons/matched_total.tsv.",
     )
+    submit.add_argument(
+        "--more-seeds",
+        nargs="+",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="An experiment, then presets of it that also run seeds "
+        f"{', '.join(map(str, CLOSE_GAP_SEEDS))} on every dataset and fold. "
+        "Repeat for more experiments.",
+    )
     submit.add_argument("--presets-file", type=Path, default=PRESETS_FILEPATH)
     submit.add_argument(
         "--dry-run",
@@ -850,6 +899,12 @@ def _parse_script_args(arguments: list[str] | None = None) -> Namespace:
         action="store_true",
         help="Also match the ceilings with classical models as if they were "
         "quantum models, in families of their own in the comparisons file.",
+    )
+    compare.add_argument(
+        "--mix-in-front-end",
+        action="store_true",
+        help="Count a pooling head's channel mix with the first layer, as "
+        "an alternative to counting it with the head.",
     )
     compare.add_argument(
         "--no-substitutes",
@@ -1583,7 +1638,11 @@ def input_setting(input_name: str) -> str:
 MATCHED_EXPERIMENTS: frozenset[str] = frozenset({"full"})
 
 
-def preset_size(preset: model_factory.Preset, record: Path) -> ModelSize:
+def preset_size(
+    preset: model_factory.Preset,
+    record: Path,
+    mix_in_front_end: bool = False,
+) -> ModelSize:
     """
     Measure a preset's model as one of its runs built it.
 
@@ -1592,6 +1651,8 @@ def preset_size(preset: model_factory.Preset, record: Path) -> ModelSize:
     preset: The preset.
     record: The record of one of its runs, whose data it builds the model
         for: the number of cells, and the token lookup of token inputs.
+    mix_in_front_end: Count a pooling head's channel mix with the first
+        layer, rather than with the head.
 
     Returns
     -------
@@ -1624,6 +1685,13 @@ def preset_size(preset: model_factory.Preset, record: Path) -> ModelSize:
         **encoding_options,
     )
     front_end, total = model_factory.model_sizes(model)
+    mix = getattr(getattr(model, "tail", None), "mix", None)
+    if mix_in_front_end and mix is not None:
+        front_end += sum(
+            parameter.numel()
+            for parameter in mix.parameters()
+            if parameter.requires_grad
+        )
     kind: str = (
         WHOLE_KIND
         if not any(
@@ -1637,7 +1705,9 @@ def preset_size(preset: model_factory.Preset, record: Path) -> ModelSize:
 
 
 def measure_sizes(
-    rows: list[dict[str, Any]], presets: dict[str, model_factory.Preset]
+    rows: list[dict[str, Any]],
+    presets: dict[str, model_factory.Preset],
+    mix_in_front_end: bool = False,
 ) -> dict[tuple[str, str], ModelSize]:
     """
     Measure the model of every preset run on each dataset.
@@ -1646,6 +1716,7 @@ def measure_sizes(
     ----
     rows: Rows of `summarize_runs`.
     presets: The presets, indexed by name.
+    mix_in_front_end: See `preset_size`.
 
     Returns
     -------
@@ -1661,7 +1732,11 @@ def measure_sizes(
             print(f"Not measuring {name}: not in the presets file")
             continue
         try:
-            sizes[(name, dataset)] = preset_size(presets[name], Path(record))
+            sizes[(name, dataset)] = preset_size(
+                presets[name],
+                Path(record),
+                **({"mix_in_front_end": True} if mix_in_front_end else {}),
+            )
         except (OSError, KeyError, IndexError, ValueError) as error:
             print(f"Not measuring {name} on {dataset}: {error}")
     return sizes
@@ -2011,6 +2086,7 @@ def training_entries(
     presets_filepath: Path,
     learning_rates: dict[str, float] | None = None,
     extra_seeds: set[tuple[str, str, str]] | None = None,
+    extra_seed_presets: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
     """
     Plan an experiment's runs on a dataset.
@@ -2036,6 +2112,8 @@ def training_entries(
     learning_rates: The learning rate of presets that do not use their own,
         unless the experiment sets one.
     extra_seeds: (dataset, fold, preset) that also run `CLOSE_GAP_SEEDS`.
+    extra_seed_presets: Presets that run `CLOSE_GAP_SEEDS` on every dataset
+        and fold.
 
     Returns
     -------
@@ -2047,6 +2125,7 @@ def training_entries(
     """
     experiment: Experiment = EXPERIMENTS[experiment_name]
     experiment_directory: Path = output_directory / experiment_name
+    more_seed_names: set[str] = set(extra_seed_presets)
     entries: list[dict[str, Any]] = []
     for label, chromosomes in experiment.splits(dataset.key, dataset.autosomes):
         check_chromosome_files(dataset, chromosomes)
@@ -2065,6 +2144,7 @@ def training_entries(
                             CLOSE_GAP_SEEDS
                             if (dataset.name, label, preset.name)
                             in (extra_seeds or set())
+                            or preset.name in more_seed_names
                             else ()
                         ),
                     ]
@@ -2153,6 +2233,7 @@ def plan_entries(
     presets_filepath: Path,
     close_gap_tolerance: float | None = None,
     undecided_tables: Iterable[Path] = (),
+    more_seeds: dict[str, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Plan every entry of a queue: the token inputs, then the training runs,
@@ -2176,6 +2257,8 @@ def plan_entries(
         `close_gap_targets` with this tolerance, or None for none.
     undecided_tables: Add `CLOSE_GAP_SEEDS` to the comparisons of these
         tables without a significant difference (`undecided_targets`).
+    more_seeds: Presets of each experiment that run `CLOSE_GAP_SEEDS` on
+        every dataset and fold.
 
     Returns
     -------
@@ -2259,11 +2342,20 @@ def plan_entries(
     )
     # A capped model's runs with 50 epochs may stand in for its full runs, so
     # its extra seeds run there too.
-    targets[EPOCH_EXPERIMENT] = targets.get(EPOCH_EXPERIMENT, set()) | {
-        (dataset, fold, preset)
-        for dataset, fold, preset in targets.get("full", set())
-        if (dataset, preset) in capped
-    }
+    more_seeds = more_seeds or {}
+    targets[EPOCH_EXPERIMENT] = (
+        targets.get(EPOCH_EXPERIMENT, set())
+        | {
+            (dataset, fold, preset)
+            for dataset, fold, preset in targets.get("full", set())
+            if (dataset, preset) in capped
+        }
+        | {
+            (dataset, "", preset)
+            for dataset, preset in capped
+            if preset in more_seeds.get("full", set())
+        }
+    )
     input_names: set[str] = {
         preset.input
         for presets in experiment_presets.values()
@@ -2298,6 +2390,7 @@ def plan_entries(
                 presets_filepath=presets_filepath,
                 learning_rates=learning_rates,
                 extra_seeds=targets.get(name),
+                extra_seed_presets=more_seeds.get(name, ()),
             )
     return tokens + sorted(runs, key=lambda entry: -entry["hours"])
 
@@ -2821,6 +2914,11 @@ def _submit(args: Namespace) -> None:
         if args.close_gaps
         else None,
         undecided_tables=args.close_undecided,
+        more_seeds={
+            experiment: set(names)
+            for experiment, *names in args.more_seeds
+            if names
+        },
     )
     pending: list[dict[str, Any]] = [
         entry for entry in entries if not Path(entry["marker"]).exists()
@@ -3404,6 +3502,7 @@ def _compare(
     match_ceilings: bool = False,
     name: str = COMPARISONS_FOLDER,
     substitutes: bool = True,
+    mix_in_front_end: bool = False,
 ) -> None:
     """
     Bootstrap the comparisons of every usable run's model, and write every
@@ -3444,6 +3543,8 @@ def _compare(
     substitutes: Use the runs of `SUBSTITUTE_EXPERIMENTS` in place of the
         matched experiments' where they validate better (`substitute_runs`);
         otherwise leave those experiments out.
+    mix_in_front_end: Count a pooling head's channel mix with the first
+        layer in the front-end table.
     """
     output_directory = output_directory.resolve()
     folder: Path = output_directory / name
@@ -3586,7 +3687,9 @@ def _compare(
         ]
         print(f"Measuring the models of {len(matched_rows)} runs", flush=True)
         sizes = measure_sizes(
-            matched_rows, model_factory.load_presets(presets_filepath)
+            matched_rows,
+            model_factory.load_presets(presets_filepath),
+            mix_in_front_end,
         )
     twins: list[tuple[str, str]] = load_pairs(pairs_filepath)
     comparisons: list[dict[str, Any]] = []
@@ -3726,6 +3829,7 @@ def main(arguments: list[str] | None = None) -> None:
             args.match_ceilings,
             args.name,
             not args.no_substitutes,
+            args.mix_in_front_end,
         )
     else:
         _work(args)

@@ -356,7 +356,7 @@ def test_plan_experiments(
     } == {
         "E4": ["deepcpg_tail/R_w32_L384_avg", "deepcpg_tail/R_w64_L384_avg"],
         "E12": ["deepcpg_tail/Q_L320", *references],
-        "E13": ["deepcpg_tail/Q_L320"],
+        "E13": ["deepcpg_tail/Q_L320", "classical_tail/CNN"],
         "Q1": ["whole_model/G1_lin_ry", "whole_model/G3_mlp_ry"],
     }
     entries: list[dict[str, Any]] = script.plan_entries(
@@ -381,12 +381,13 @@ def test_plan_experiments(
     }
     assert len(by_name) == len(entries)
     # E4: 2 presets x 2 datasets x 3 seeds, and the rerun of the collapsed
-    # seed; E12: 5 presets x 4 folds x 2 datasets; E13: 2i only, 2 seeds; Q1:
+    # seed; E12: 5 presets x 4 folds x 2 datasets; E13: 2i only, 2 presets x 3
+    # seeds; Q1:
     # 2 x 2 x 3.
     assert Counter(name.split("/")[0] for name in by_name) == {
         "E4": 13,
         "E12": 40,
-        "E13": 2,
+        "E13": 6,
         "Q1": 12,
     }
     assert capsys.readouterr().out.strip() == ""
@@ -1234,6 +1235,51 @@ def test_substitute_runs(script: ModuleType) -> None:
         "classical_tail/CNN": "full",
         "classical_whole/FacM_r8": "E15long",
     }
+
+
+def test_more_seeds_and_new_experiments(
+    script: ModuleType,
+    presets: dict[str, model_factory.Preset],
+    data_root: Path,
+) -> None:
+    output = data_root / "out"
+    options = {
+        "max_epochs": 25,
+        "minimum_patience": 3,
+        "presets_filepath": Path("presets.json"),
+    }
+    datasets = [script.load_dataset(data_root / "2i")]
+    names = ["deepcpg_tail/Q_L4", "classical_tail/CNN"]
+    chosen, _ = script.experiment_presets(presets, ["full"], names, [])
+    entries = script.plan_entries(
+        chosen,
+        datasets,
+        None,
+        output,
+        dict.fromkeys(names, 1.0),
+        more_seeds={"full": {"deepcpg_tail/Q_L4"}},
+        **options,
+    )
+    # Seeds 3 and 4 for the named preset only.
+    assert sorted(entry["name"] for entry in entries) == sorted(
+        [f"full/2i/classical_tail/CNN/seed{seed}" for seed in (0, 1, 2)]
+        + [f"full/2i/deepcpg_tail/Q_L4/seed{seed}" for seed in range(5)]
+    )
+
+    # E13 now trains the CNN beside Q_L320 with three seeds; E27 is for HCC
+    # only; E20 trains on the presets' 200k sites.
+    experiments = script.EXPERIMENTS
+    assert experiments["E13"].presets == (
+        "deepcpg_tail/Q_L320",
+        "classical_tail/CNN",
+    )
+    assert experiments["E13"].seeds == (0, 1, 2)
+    assert experiments["E27"].splits("2i", ["1", "2", "3"]) == []
+    assert not experiments["E20"].all_sites
+    assert all(
+        script.is_swept(f"classical_whole/PW_band_{distance}")
+        for distance in (8, 16, 64, 256)
+    )
 
 
 def test_undecided_targets(script: ModuleType, tmp_path: Path) -> None:

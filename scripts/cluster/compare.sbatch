@@ -59,6 +59,12 @@ pairs+=(--pair pooling_head/MS4_L4_gmean classical_pooling/C_64)
 pairs+=(--pair pooling_head/MS4_L4_ry_gmean classical_pooling/C_64)
 pairs+=(--pair pooling_head/MS4_L4_gmean classical_pooling/MSC_quad)
 pairs+=(--pair pooling_head/MS4_L4_gmean classical_pooling/C_120)
+# The banded pairwise ladder (E26) against the block-local circuit and the
+# rank-1024 factorization machine.
+for band in 8 16 64 256; do
+    pairs+=(--pair "classical_whole/PW_band_$band" series_1/L1)
+    pairs+=(--pair "classical_whole/PW_band_$band" classical_whole/FacM_r1024)
+done
 
 compare() {
     crun.python3 -p "$environment" python "$repository/scripts/cluster/plan_runs.py" \
@@ -68,6 +74,7 @@ compare() {
 
 compare
 compare --name comparisons_original_pool --no-substitutes
+compare --name comparisons_mix_counted --mix-in-front-end
 compare --name comparisons_setting_pool --token-pool setting \
     --single-seed-variance same-models
 compare --name comparisons_block_1mb --block-size 1000000
